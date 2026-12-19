@@ -1,7 +1,22 @@
 import streamlit as st
-from utils.db import supabase
+from utils.db import get_supabase
+
+def logout():
+    """Cierra la sesión en Supabase para el cliente de esta sesión y limpia st.session_state."""
+    client = st.session_state.get("supabase_client")
+    if client is not None:
+        try:
+            client.auth.sign_out()
+        except Exception:
+            pass
+    for key in list(st.session_state.keys()):
+        del st.session_state[key]
 
 def login_ui():
+    supabase = get_supabase()
+    if supabase is None:
+        return
+
     st.title("Bienvenido a Fogar 🏠")
     
     tab_login, tab_signup = st.tabs(["Iniciar Sesión", "Registrarse"])
@@ -14,18 +29,26 @@ def login_ui():
                 try:
                     res = supabase.auth.sign_in_with_password({"email": email, "password": password})
                     st.session_state.user = res.user
-                    
-                    # Parche original: Garantizar que el usuario existe
-                    supabase.table("users").upsert({
-                        "id": res.user.id, 
-                        "name": email.split('@')[0]
-                    }).execute()
-                    
-                    # NUEVO: Cargar nombre real del usuario en la sesión para usarlo en toda la app
+                    if getattr(res, "session", None):
+                        st.session_state["sb_access_token"] = res.session.access_token
+                        st.session_state["sb_refresh_token"] = res.session.refresh_token
+
+                    # Consultar primero el nombre real y usar el prefijo del email solo si no hay nombre guardado
+                    fallback_name = email.split("@")[0] if "@" in email else email
                     user_res = supabase.table("users").select("name").eq("id", res.user.id).execute()
+                    existing_name = ""
                     if user_res.data:
-                        st.session_state.user_name = user_res.data[0]['name']
-                        
+                        existing_name = (user_res.data[0].get("name") or "").strip()
+
+                    if existing_name:
+                        st.session_state.user_name = existing_name
+                    else:
+                        supabase.table("users").upsert({
+                            "id": res.user.id,
+                            "name": fallback_name
+                        }).execute()
+                        st.session_state.user_name = fallback_name
+
                     st.rerun()
                 except Exception as e:
                     st.error(f"Error detallado: {e}")
@@ -40,15 +63,20 @@ def login_ui():
                     res = supabase.auth.sign_up({"email": email, "password": password})
                     if res.user:
                         # Usamos upsert original
+                        fallback_name = email.split("@")[0] if "@" in email else email
                         supabase.table("users").upsert({
                             "id": res.user.id, 
-                            "name": name
+                            "name": name.strip() or fallback_name
                         }).execute()
                         st.success("¡Cuenta creada! Vuelve a la pestaña de Iniciar Sesión para entrar.")
                 except Exception as e:
                     st.error(f"Error detallado: {e}")
 
 def household_ui():
+    supabase = get_supabase()
+    if supabase is None:
+        return
+
     st.header("Gestión de Hogares 🏘️")
     
     # Si el usuario ya está en un hogar
