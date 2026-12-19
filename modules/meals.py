@@ -1,5 +1,5 @@
 import streamlit as st
-from utils.db import supabase
+from utils.db import get_supabase, get_secret
 import google.generativeai as genai
 import docx
 import io
@@ -16,14 +16,21 @@ def generate_word_document(lista_texto):
     return bio.getvalue()
 
 def render_ui():
+    supabase = get_supabase()
+    if supabase is None:
+        return
+
     st.header("Menú Semanal 🍽️")
     
     # 1. Casilla de integración en el hogar
     if st.session_state.household_id and st.session_state.household_id != "personal":
-        es_comun = st.checkbox("🏠 Menú compartido con el hogar", value=True)
+        es_comun = st.checkbox("🏠 Menú compartido con el hogar", value=True, key="meals_is_common")
         target_id = str(st.session_state.household_id) if es_comun else str(st.session_state.user.id)
+        scope_key = f"hogar_{target_id}" if es_comun else f"personal_{target_id}"
     else:
+        es_comun = False
         target_id = str(st.session_state.user.id)
+        scope_key = f"personal_{target_id}"
         st.caption("👤 Menú Personal (Únete a un hogar para compartir)")
     
     # 2. Cargar datos existentes según la selección
@@ -31,7 +38,7 @@ def render_ui():
     menu_db = {f"{m['day_of_week']}_{m['meal_type']}": m['dish_name'] for m in res.data}
     
     # 3. Interfaz del Menú
-    with st.form("menu_form"):
+    with st.form(f"menu_form_{scope_key}"):
         col_comida, col_cena = st.columns(2)
         
         nuevos_platos = {}
@@ -39,14 +46,16 @@ def render_ui():
         with col_comida:
             st.subheader("Comidas")
             for dia in dias_semana:
-                key = f"{dia}_Comida"
-                nuevos_platos[key] = st.text_input(dia, value=menu_db.get(key, ""), key=key)
+                db_key = f"{dia}_Comida"
+                widget_key = f"meal_{scope_key}_{db_key}"
+                nuevos_platos[db_key] = st.text_input(dia, value=menu_db.get(db_key, ""), key=widget_key)
                 
         with col_cena:
             st.subheader("Cenas")
             for dia in dias_semana:
-                key = f"{dia}_Cena"
-                nuevos_platos[key] = st.text_input(dia, value=menu_db.get(key, ""), key=key)
+                db_key = f"{dia}_Cena"
+                widget_key = f"meal_{scope_key}_{db_key}"
+                nuevos_platos[db_key] = st.text_input(dia, value=menu_db.get(db_key, ""), key=widget_key)
                 
         if st.form_submit_button("Guardar Menú", use_container_width=True):
             data_to_upsert = []
@@ -65,22 +74,27 @@ def render_ui():
     st.divider()
 
     # 4. Generación de Lista con IA
+    list_text_key = f"shopping_list_text_{scope_key}"
+    list_docx_key = f"shopping_list_docx_{scope_key}"
+
     if st.button("🛒 Extraer Lista de la Compra con IA", type="primary", use_container_width=True):
-        if "GEMINI_API_KEY" not in st.secrets:
-            st.error("Falta configurar GEMINI_API_KEY en secrets.toml")
+        api_key = get_secret("GEMINI_API_KEY")
+        if not api_key:
+            st.error("Falta configurar GEMINI_API_KEY (en variables de entorno o en .streamlit/secrets.toml).")
             return
             
-        platos_lista = [v for k, v in menu_db.items() if v.strip()]
+        platos_lista = [v for v in menu_db.values() if v and v.strip()]
         if not platos_lista:
             st.warning("El menú está vacío. Añade platos primero.")
             return
             
         texto_menu = "\n".join(platos_lista)
+        model_name = get_secret("GEMINI_MODEL", "gemini-2.5-flash")
         
         with st.spinner("Analizando recetas y organizando pasillos..."):
             try:
-                genai.configure(api_key=st.secrets["GEMINI_API_KEY"])
-                model = genai.GenerativeModel('gemini-3.8-flash')
+                genai.configure(api_key=api_key)
+                model = genai.GenerativeModel(model_name)
                 
                 prompt = f"""
                 A partir de la siguiente lista de platos, extrae los ingredientes necesarios para hacer la compra.
@@ -94,21 +108,26 @@ def render_ui():
                 lista_final = response.text
                 
                 word_file = generate_word_document(lista_final)
+                st.session_state[list_text_key] = lista_final
+                st.session_state[list_docx_key] = word_file
                 
                 st.success("¡Lista generada!")
-                st.download_button(
-                    label="📄 Descargar Lista en Word",
-                    data=word_file,
-                    file_name="Lista_Compra.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    use_container_width=True
-                )
-                
-                with st.expander("Ver lista previa", expanded=True):
-                    st.write(lista_final)
                     
             except Exception as e:
                 if "429" in str(e) or "Quota exceeded" in str(e):
                     st.warning("⏳ Límite de consultas gratuitas alcanzado. Espera un minuto y vuelve a darle al botón.")
                 else:
                     st.error(f"Error al conectar con la IA: {e}")
+
+    if st.session_state.get(list_text_key) and st.session_state.get(list_docx_key):
+        st.download_button(
+            label="📄 Descargar Lista en Word",
+            data=st.session_state[list_docx_key],
+            file_name="Lista_Compra.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            use_container_width=True,
+            key=f"download_list_{scope_key}",
+        )
+        
+        with st.expander("Ver lista previa", expanded=True):
+            st.write(st.session_state[list_text_key])

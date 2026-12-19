@@ -2,7 +2,7 @@ import streamlit as st
 import json
 import base64
 import streamlit.components.v1 as components
-from utils.db import supabase
+from utils.db import get_supabase
 from modules import auth, brain_dump, finance, cycle, meals
 
 st.set_page_config(page_title="Fogar", page_icon="static/assets/icon-192.png", layout="centered", initial_sidebar_state="collapsed")
@@ -19,6 +19,10 @@ def main():
         return
 
     # 2. Cargar datos de usuario y hogar silenciosamente
+    supabase = get_supabase()
+    if supabase is None:
+        return
+
     if "user_name" not in st.session_state:
         try:
             user_res = supabase.table("users").select("name").eq("id", st.session_state.user.id).execute()
@@ -66,7 +70,7 @@ def show_home_dashboard():
     _, col_exit, _ = st.columns([1, 2, 1])
     with col_exit:
         if st.button("Cerrar Sesión", type="secondary", use_container_width=True):
-            for key in list(st.session_state.keys()): del st.session_state[key]
+            auth.logout()
             st.rerun()
 
 def show_module(page):
