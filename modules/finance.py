@@ -9,12 +9,25 @@ import streamlit as st
 
 from utils.db import supabase
 from utils.notifications import queue_notification
+from utils.ui import (
+    esc_html,
+    render_badge,
+    render_empty_state,
+    render_kpi_card,
+    render_page_header,
+    svg_icon,
+)
 
 
 CATEGORIAS_TECNICAS = ("Cuentas por cobrar", "Cuentas por pagar", "Liquidación")
 CATEGORIAS_GASTO = ["Comida", "Casa", "Ocio", "Transporte", "Salud", "Otros"]
 CATEGORIAS_INGRESO = ["Sueldo", "Extra", "Regalo", "Reembolso", "Inversiones", "Otros"]
-VISTAS_FINANZAS = ["➕ Nuevo", "👤 Mis Finanzas", "🏦 Ahorros", "🏠 Cuentas del Hogar"]
+VISTAS_FINANZAS = [
+    ":material/add: Nuevo",
+    ":material/person: Mis Finanzas",
+    ":material/savings: Ahorros",
+    ":material/home: Cuentas del Hogar",
+]
 
 MESES_CORTOS_ES = {
     1: "Ene",
@@ -47,16 +60,17 @@ MESES_LARGOS_ES = {
 
 PREFIJO_PRESTAMO = "Préstamo a la casa por "
 SUFIJO_ADELANTADO = " (Adelantado por compañer@)"
-COLORES_PASTEL = [
-    "#FFB3BA",
-    "#BAE1FF",
-    "#BAFFC9",
-    "#FFDFBA",
-    "#E8BAFF",
-    "#FFFFBA",
-    "#FFD1DC",
-    "#D0F0C0",
+COLORES_EDITORIALES = [
+    "#C66B4E",
+    "#4E7A65",
+    "#C98A3A",
+    "#5B7387",
+    "#A88363",
+    "#8C6A7B",
+    "#D89578",
+    "#7B9A89",
 ]
+COLORES_PASTEL = COLORES_EDITORIALES
 CACHE_TTL_SHARED_SECONDS = 120
 
 
@@ -341,12 +355,12 @@ def formatear_aviso_deuda_personal(
     """Genera un aviso seguro de deuda pendiente aunque el usuario esté solo o haya 3+ miembros."""
     deuda = _safe_float(deuda_mia, 0.0)
     if deuda > 0.01:
-        return ("credit", f"🟢 **Te deben {format_eur(deuda)}** en el hogar.")
+        return ("credit", f"Te deben {format_eur(deuda)} en el hogar.")
     if deuda < -0.01:
         otros = [n for u, n in _safe_dict(nombres_miembros).items() if u != my_id and n]
         if len(otros) == 1:
-            return ("debt", f"🔴 **Debes {format_eur(abs(deuda))}** a {otros[0]}.")
-        return ("debt", f"🔴 **Debes {format_eur(abs(deuda))}** en el hogar.")
+            return ("debt", f"Debes {format_eur(abs(deuda))} a {otros[0]}.")
+        return ("debt", f"Debes {format_eur(abs(deuda))} en el hogar.")
     return None
 
 
@@ -660,16 +674,19 @@ def plot_pie_chart(data_dict: dict, name_col: str, val_col: str) -> None:
 
     chart = (
         alt.Chart(df)
-        .mark_arc(innerRadius=40)
+        .mark_arc(innerRadius=52, stroke="#FFFFFF", strokeWidth=2)
         .encode(
             theta=alt.Theta(field=val_col, type="quantitative"),
             color=alt.Color(
                 field=name_col,
                 type="nominal",
-                scale=alt.Scale(range=COLORES_PASTEL),
+                scale=alt.Scale(range=COLORES_EDITORIALES),
+                legend=alt.Legend(labelColor="#6F685F", titleColor="#26231F", symbolType="circle"),
             ),
             tooltip=[name_col, "Importe"],
         )
+        .configure(background="transparent")
+        .configure_view(strokeWidth=0)
     )
     st.altair_chart(chart, use_container_width=True)
 
@@ -684,12 +701,23 @@ def plot_bar_chart_es(rows: list[dict], x_col: str, y_col: str, color: str, orde
 
     chart = (
         alt.Chart(df)
-        .mark_bar(color=color)
+        .mark_bar(color=color, cornerRadiusTopLeft=6, cornerRadiusTopRight=6)
         .encode(
-            x=alt.X(f"{x_col}:N", sort=order_x, title="Mes"),
-            y=alt.Y(f"{y_col}:Q", title=y_col),
+            x=alt.X(
+                f"{x_col}:N",
+                sort=order_x,
+                title="Mes",
+                axis=alt.Axis(labelColor="#6F685F", titleColor="#26231F", domainColor="#E8E2D9", tickColor="#E8E2D9"),
+            ),
+            y=alt.Y(
+                f"{y_col}:Q",
+                title=y_col,
+                axis=alt.Axis(labelColor="#6F685F", titleColor="#26231F", gridColor="#EFECE6", domainColor="transparent"),
+            ),
             tooltip=[x_col, "Importe"],
         )
+        .configure(background="transparent")
+        .configure_view(strokeWidth=0)
     )
     st.altair_chart(chart, use_container_width=True)
 
@@ -726,12 +754,12 @@ def actualizar_ahorros(user_id, diff, account_id=None, defer_notifications: bool
             elif len(ahorros) > 1 and user_id == st.session_state.user.id:
                 if defer_notifications:
                     queue_notification(
-                        "⚠️ Tienes varias cuentas de ahorro. Ajusta manualmente el saldo correspondiente a esta liquidación.",
+                        "Tienes varias cuentas de ahorro. Ajusta manualmente el saldo correspondiente a esta liquidación.",
                         level="warning",
                         prominent=True,
                     )
                 else:
-                    st.warning("⚠️ Tienes varias cuentas. Ajusta el saldo manualmente para los movimientos de terceros.")
+                    st.warning("Tienes varias cuentas. Ajusta el saldo manualmente para los movimientos de terceros.")
     except Exception:
         if defer_notifications:
             queue_notification(
@@ -748,7 +776,11 @@ def actualizar_ahorros(user_id, diff, account_id=None, defer_notifications: bool
 # ---------------------------------------------------------------------------
 
 def render_ui() -> None:
-    st.header("Finanzas 💰")
+    render_page_header(
+        "Finanzas",
+        "Control de movimientos, ahorros y cuentas compartidas del hogar.",
+        "wallet",
+    )
 
     check_monthly_savings_history(st.session_state.user.id)
 
@@ -829,9 +861,9 @@ def add_transaction_form() -> None:
 
             is_common = False
             if tipo == "gasto" and _has_household():
-                is_common = st.checkbox("🏠 Es un gasto común (pagado por mí, pero a dividir)")
+                is_common = st.checkbox("Es un gasto común (pagado por mí, pero a dividir)")
 
-            if st.form_submit_button("Guardar Movimiento", use_container_width=True):
+            if st.form_submit_button("Guardar Movimiento", type="primary", icon=":material/save:", use_container_width=True):
                 created_at = datetime.combine(fecha_input, datetime.now().time()).isoformat()
                 desc_clean = _safe_str(description).strip()
 
@@ -920,7 +952,7 @@ def render_personal_finances() -> None:
     mes, anio = get_period_selectors("pers")
     fecha_inicio, fecha_fin, titulo = get_date_range(mes, anio)
 
-    st.subheader(f"📊 {titulo}")
+    st.subheader(titulo)
 
     try:
         res = (
@@ -943,9 +975,17 @@ def render_personal_finances() -> None:
     balance_real = ingresos_reales - gastos_reales
 
     col1, col2, col3 = st.columns(3)
-    col1.metric("Ingresos Reales", format_eur(ingresos_reales))
-    col2.metric("Gastos Reales", format_eur(gastos_reales))
-    col3.metric("Balance Real", format_eur(balance_real), delta=format_eur(balance_real))
+    with col1:
+        render_kpi_card("Ingresos Reales", format_eur(ingresos_reales), icon_name="trending_up", tone="neutral")
+    with col2:
+        render_kpi_card("Gastos Reales", format_eur(gastos_reales), icon_name="trending_down", tone="neutral")
+    with col3:
+        render_kpi_card(
+            "Balance Real",
+            format_eur(balance_real),
+            icon_name="wallet",
+            tone="positive" if balance_real >= 0 else "danger",
+        )
 
     # Recordatorio de deudas pendientes en el hogar
     if _has_household():
@@ -962,77 +1002,108 @@ def render_personal_finances() -> None:
             deudas_dict = calcular_deudas_netas(res_deudas.data or [], user_ids=[my_id])
             aviso = formatear_aviso_deuda_personal(deudas_dict.get(my_id, 0.0), my_id, nombres)
             if aviso is not None:
-                st.caption(aviso[1])
+                badge_tone = "positive" if aviso[0] == "credit" else "danger"
+                aviso_html = f'<div style="margin:0.5rem 0 0.25rem;">{render_badge(aviso[1], badge_tone)}</div>'
+                st.markdown(aviso_html, unsafe_allow_html=True)
         except Exception:
             pass
 
     if movs_reales:
         st.divider()
-        if mes != 0:
-            st.write("**Gráficos de Consumo Real**")
-            tipo_grafico = st.radio(
-                "Selecciona:",
-                ["Gastos", "Ingresos"],
-                horizontal=True,
-                key="pers_chart_type",
-            )
+        goal = _get_monthly_goal(my_id) if mes != 0 else 0.0
+        col_chart, col_side = st.columns([3, 2], gap="medium") if (mes != 0 and goal > 0) else (st.container(), None)
 
-            if tipo_grafico == "Gastos":
-                cat_gastos: dict[str, float] = {}
-                for m in movs_reales:
-                    if m.get("type") == "gasto":
-                        cat = _safe_str(m.get("category")).strip() or "Otros"
-                        cat_gastos[cat] = cat_gastos.get(cat, 0.0) + _safe_float(m.get("amount"), 0.0)
-                plot_pie_chart(cat_gastos, "Categoría", "Consumo (€)")
+        with col_chart:
+            if mes != 0:
+                st.write("**Gráficos de Consumo Real**")
+                tipo_grafico = st.radio(
+                    "Selecciona:",
+                    ["Gastos", "Ingresos"],
+                    horizontal=True,
+                    key="pers_chart_type",
+                    label_visibility="collapsed",
+                )
+
+                if tipo_grafico == "Gastos":
+                    cat_gastos: dict[str, float] = {}
+                    for m in movs_reales:
+                        if m.get("type") == "gasto":
+                            cat = _safe_str(m.get("category")).strip() or "Otros"
+                            cat_gastos[cat] = cat_gastos.get(cat, 0.0) + _safe_float(m.get("amount"), 0.0)
+                    plot_pie_chart(cat_gastos, "Categoría", "Consumo (€)")
+                else:
+                    desc_ingresos: dict[str, float] = {}
+                    for m in movs_reales:
+                        if m.get("type") == "ingreso":
+                            desc = _safe_str(m.get("description")).strip() or "Sin descripción"
+                            desc_ingresos[desc] = desc_ingresos.get(desc, 0.0) + _safe_float(m.get("amount"), 0.0)
+                    plot_pie_chart(desc_ingresos, "Descripción", "Ingreso (€)")
             else:
-                desc_ingresos: dict[str, float] = {}
+                st.write("**Evolución de Balance Neto Anual**")
+                data_anual = {m: 0.0 for m in range(1, 13)}
                 for m in movs_reales:
+                    parsed = _parse_date(m.get("created_at"))
+                    if parsed is None:
+                        continue
+                    val = _safe_float(m.get("amount"), 0.0)
                     if m.get("type") == "ingreso":
-                        desc = _safe_str(m.get("description")).strip() or "Sin descripción"
-                        desc_ingresos[desc] = desc_ingresos.get(desc, 0.0) + _safe_float(m.get("amount"), 0.0)
-                plot_pie_chart(desc_ingresos, "Descripción", "Ingreso (€)")
-        else:
-            st.write("**Evolución de Balance Neto Anual**")
-            data_anual = {m: 0.0 for m in range(1, 13)}
-            for m in movs_reales:
-                parsed = _parse_date(m.get("created_at"))
-                if parsed is None:
-                    continue
-                val = _safe_float(m.get("amount"), 0.0)
-                if m.get("type") == "ingreso":
-                    data_anual[parsed.month] += val
-                elif m.get("type") == "gasto":
-                    data_anual[parsed.month] -= val
+                        data_anual[parsed.month] += val
+                    elif m.get("type") == "gasto":
+                        data_anual[parsed.month] -= val
 
-            etiquetas_orden = [format_month_es(anio, m) for m in range(1, 13)]
-            filas_anual = [
-                {"Mes": format_month_es(anio, m), "Neto (€)": round(data_anual[m], 2)}
-                for m in range(1, 13)
-            ]
-            plot_bar_chart_es(filas_anual, "Mes", "Neto (€)", "#BAE1FF", etiquetas_orden)
+                etiquetas_orden = [format_month_es(anio, m) for m in range(1, 13)]
+                filas_anual = [
+                    {"Mes": format_month_es(anio, m), "Neto (€)": round(data_anual[m], 2)}
+                    for m in range(1, 13)
+                ]
+                plot_bar_chart_es(filas_anual, "Mes", "Neto (€)", "#5B7387", etiquetas_orden)
 
-    # Objetivo mensual (protegido frente a NULL / 0)
-    if mes != 0:
+        # Objetivo mensual (protegido frente a NULL / 0)
+        if col_side is not None and goal > 0:
+            with col_side:
+                with st.container(border=True):
+                    st.write("**Objetivo de Neto Mensual**")
+                    st.caption(f"{format_eur(balance_real)} / {format_eur(goal)}")
+                    progreso = max(0.0, min(balance_real / goal, 1.0))
+                    if balance_real >= goal:
+                        st.success("Objetivo mensual superado.")
+                    st.progress(progreso)
+    elif mes != 0:
         goal = _get_monthly_goal(my_id)
         if goal > 0:
             st.divider()
-            st.write(f"**Progreso del Objetivo (Neto Mensual):** {format_eur(balance_real)} / {format_eur(goal)}")
-            progreso = max(0.0, min(balance_real / goal, 1.0))
-            if balance_real >= goal:
-                st.success("¡Objetivo mensual superado! 🎉")
-            st.progress(progreso)
+            with st.container(border=True):
+                st.write(f"**Progreso del Objetivo (Neto Mensual):** {format_eur(balance_real)} / {format_eur(goal)}")
+                progreso = max(0.0, min(balance_real / goal, 1.0))
+                if balance_real >= goal:
+                    st.success("Objetivo mensual superado.")
+                st.progress(progreso)
 
     with st.expander("Ver lista de movimientos"):
         if not movs_reales:
-            st.info("No hay movimientos registrados en este período.")
+            render_empty_state("Sin movimientos", "No hay movimientos registrados en este período.", "wallet")
         else:
+            tx_rows: list[str] = []
             for m in sorted(movs_reales, key=lambda x: _safe_str(x.get("created_at")), reverse=True):
-                icon = "🔴" if m.get("type") == "gasto" else "🟢"
+                es_gasto = m.get("type") == "gasto"
                 fecha_corta = format_date_es(m.get("created_at"))
                 cantidad = format_eur(m.get("amount"))
+                signo = "-" if es_gasto else "+"
+                cls_amt = "fg-tx-amount-out" if es_gasto else "fg-tx-amount-in"
                 desc = _safe_str(m.get("description")).strip() or "Sin descripción"
                 cat = _safe_str(m.get("category")).strip() or "Otros"
-                st.write(f"*{fecha_corta}* {icon} **{desc}** ({cat}): {cantidad}")
+                tx_rows.append(
+                    "".join([
+                        '<div class="fg-tx-row">',
+                        '<div class="fg-tx-main">',
+                        f'<div class="fg-tx-desc">{esc_html(desc)}</div>',
+                        f'<div class="fg-tx-meta">{esc_html(fecha_corta)} · {esc_html(cat)}</div>',
+                        '</div>',
+                        f'<div class="fg-tx-amount {cls_amt}">{signo}{esc_html(cantidad)}</div>',
+                        '</div>',
+                    ])
+                )
+            st.markdown("".join(tx_rows), unsafe_allow_html=True)
 
 
 def render_savings() -> None:
@@ -1044,51 +1115,63 @@ def render_savings() -> None:
         return
 
     total_ahorrado = sum(_safe_float(a.get("amount"), 0.0) for a in ahorros)
-    st.metric("Total Ahorrado", format_eur(total_ahorrado))
 
-    if ahorros:
-        st.write("**Distribución del Ahorro**")
-        ahorros_dict = {
-            _safe_str(a.get("account_name")).strip() or "Cuenta": _safe_float(a.get("amount"), 0.0)
-            for a in ahorros
-        }
-        plot_pie_chart(ahorros_dict, "Cuenta", "Total (€)")
+    col_left, col_right = st.columns([1, 1], gap="medium")
+
+    with col_left:
+        n_cta = len(ahorros)
+        cta_sub = f"{n_cta} cuenta activa" if n_cta == 1 else f"{n_cta} cuentas activas"
+        render_kpi_card("Total Ahorrado", format_eur(total_ahorrado), subtitle=cta_sub, icon_name="piggy_bank", tone="accent")
+
+        if ahorros:
+            st.markdown("<div style='height:0.5rem;'></div>", unsafe_allow_html=True)
+            for a in ahorros:
+                col_name, col_amt, col_del = st.columns([3, 2, 1])
+                nombre = _safe_str(a.get("account_name")).strip() or "Cuenta"
+                confirm_key = f"confirm_del_sav_{a['id']}"
+                col_name.write(f"**{nombre}**")
+                col_amt.write(format_eur(a.get("amount")))
+                if col_del.button("", key=f"del_sav_{a['id']}", icon=":material/delete:", type="secondary", help=f"Borrar {nombre}"):
+                    st.session_state[confirm_key] = True
+                    st.rerun()
+
+                if st.session_state.get(confirm_key, False):
+                    st.warning(f"¿Seguro que quieres borrar la cuenta **{nombre}**?")
+                    col_yes, col_no = st.columns(2)
+                    with col_yes:
+                        if st.button("Confirmar", key=f"confirm_del_sav_yes_{a['id']}", type="primary", use_container_width=True):
+                            try:
+                                supabase.table("savings").delete().eq("id", a["id"]).execute()
+                                _invalidate_cache("savings")
+                                st.session_state.pop(confirm_key, None)
+                                queue_notification(f"Cuenta '{nombre}' eliminada.", level="success")
+                                st.rerun()
+                            except Exception:
+                                st.error("No se pudo eliminar la cuenta de ahorro. Inténtalo de nuevo.")
+                    with col_no:
+                        if st.button("Cancelar", key=f"confirm_del_sav_no_{a['id']}", type="secondary", use_container_width=True):
+                            st.session_state.pop(confirm_key, None)
+                            st.rerun()
+
+    with col_right:
+        if ahorros:
+            with st.container(border=True):
+                st.write("**Distribución del Ahorro**")
+                ahorros_dict = {
+                    _safe_str(a.get("account_name")).strip() or "Cuenta": _safe_float(a.get("amount"), 0.0)
+                    for a in ahorros
+                }
+                plot_pie_chart(ahorros_dict, "Cuenta", "Total (€)")
+        else:
+            render_empty_state("Sin cuentas de ahorro", "Añade tu primera cuenta debajo para seguir tu evolución.", "piggy_bank")
 
     st.divider()
 
-    for a in ahorros:
-        col_name, col_amt, col_del = st.columns([3, 2, 1])
-        nombre = _safe_str(a.get("account_name")).strip() or "Cuenta"
-        confirm_key = f"confirm_del_sav_{a['id']}"
-        col_name.write(f"**{nombre}**")
-        col_amt.write(format_eur(a.get("amount")))
-        if col_del.button("🗑️", key=f"del_sav_{a['id']}"):
-            st.session_state[confirm_key] = True
-            st.rerun()
-
-        if st.session_state.get(confirm_key, False):
-            st.warning(f"¿Seguro que quieres borrar la cuenta **{nombre}**?")
-            col_yes, col_no = st.columns(2)
-            with col_yes:
-                if st.button("Confirmar", key=f"confirm_del_sav_yes_{a['id']}", type="primary", use_container_width=True):
-                    try:
-                        supabase.table("savings").delete().eq("id", a["id"]).execute()
-                        _invalidate_cache("savings")
-                        st.session_state.pop(confirm_key, None)
-                        queue_notification(f"Cuenta '{nombre}' eliminada.", level="success")
-                        st.rerun()
-                    except Exception:
-                        st.error("No se pudo eliminar la cuenta de ahorro. Inténtalo de nuevo.")
-            with col_no:
-                if st.button("Cancelar", key=f"confirm_del_sav_no_{a['id']}", use_container_width=True):
-                    st.session_state.pop(confirm_key, None)
-                    st.rerun()
-
-    with st.expander("Añadir / Actualizar cuenta de ahorro"):
+    with st.expander("Añadir / Actualizar cuenta de ahorro", icon=":material/add:"):
         with st.form("savings_form", clear_on_submit=True):
             acc_name = st.text_input("Nombre (Ej. Banco, Efectivo)")
             acc_amount = st.number_input("Cantidad actual (€)", min_value=0.00, format="%0.2f")
-            if st.form_submit_button("Guardar"):
+            if st.form_submit_button("Guardar", type="primary", icon=":material/save:", use_container_width=True):
                 nombre_limpio = _safe_str(acc_name).strip()
                 if not nombre_limpio:
                     st.warning("Introduce un nombre válido para la cuenta de ahorro.")
@@ -1137,13 +1220,13 @@ def render_savings() -> None:
                 "Mes": etiqueta,
                 "Total (€)": round(_safe_float(row.get("total_amount"), 0.0), 2),
             })
-        plot_bar_chart_es(filas_hist, "Mes", "Total (€)", "#BAFFC9", etiquetas_orden)
+        plot_bar_chart_es(filas_hist, "Mes", "Total (€)", "#4E7A65", etiquetas_orden)
     elif hist_data is not None:
         st.info("El historial gráfico aparecerá aquí automáticamente al finalizar este mes.")
 
     st.divider()
 
-    with st.expander("🎯 Configurar Objetivo de Ahorro Mensual"):
+    with st.expander("Configurar Objetivo de Ahorro Mensual", icon=":material/flag:"):
         current_goal = _get_monthly_goal(my_id)
         with st.form("goal_form"):
             new_goal = st.number_input(
@@ -1152,7 +1235,7 @@ def render_savings() -> None:
                 value=float(current_goal),
                 step=50.0,
             )
-            if st.form_submit_button("Guardar Objetivo"):
+            if st.form_submit_button("Guardar Objetivo", type="primary", icon=":material/save:", use_container_width=True):
                 try:
                     supabase.table("users").update(
                         {"monthly_savings_goal": round(_safe_float(new_goal, 0.0), 2)}
@@ -1200,7 +1283,7 @@ def render_household_finances() -> None:
 
     u_ids = list(miembros.keys())
 
-    with st.expander("⚙️ Configuración de Reparto de Gastos"):
+    with st.expander("Configuración de Reparto de Gastos", icon=":material/settings:"):
         modos = [
             "50/50",
             "Manual",
@@ -1267,7 +1350,7 @@ def render_household_finances() -> None:
                     manual_valido = False
                 nuevos_pcts = valores
 
-        if st.button("Guardar Configuración"):
+        if st.button("Guardar Configuración", type="primary", icon=":material/save:", use_container_width=True):
             if nuevo_modo == "Manual" and not manual_valido:
                 st.error("No se puede guardar: los porcentajes deben sumar exactamente 100 %.")
             else:
@@ -1295,22 +1378,24 @@ def render_household_finances() -> None:
         st.error("No se pudo calcular el balance de deudas. Inténtalo de nuevo.")
         return
 
-    st.subheader("📈 Balance de Deudas")
-    for u in u_ids:
+    st.subheader("Balance de Deudas")
+    debt_cols = st.columns(min(len(u_ids), 3))
+    for idx, u in enumerate(u_ids):
         neto = deudas_netas.get(u, 0.0)
-        if neto > 0.01:
-            st.success(f"↳ A **{miembros[u]}** le deben {format_eur(neto)}")
-        elif neto < -0.01:
-            st.error(f"↳ **{miembros[u]}** debe {format_eur(abs(neto))}")
-        else:
-            st.info(f"↳ **{miembros[u]}** está en paz.")
+        with debt_cols[idx % len(debt_cols)]:
+            if neto > 0.01:
+                render_kpi_card(miembros[u], f"+{format_eur(neto)}", subtitle="Le deben en el hogar", icon_name="trending_up", tone="positive")
+            elif neto < -0.01:
+                render_kpi_card(miembros[u], f"-{format_eur(abs(neto))}", subtitle="Debe en el hogar", icon_name="trending_down", tone="danger")
+            else:
+                render_kpi_card(miembros[u], format_eur(0), subtitle="En paz", icon_name="check_circle", tone="neutral")
 
     # Formulario de liquidación
     deudores = [u for u in u_ids if deudas_netas.get(u, 0.0) < -0.01]
     acreedores = [u for u in u_ids if deudas_netas.get(u, 0.0) > 0.01]
 
     if deudores and acreedores:
-        with st.expander("💸 Saldar Deuda"):
+        with st.expander("Saldar Deuda", icon=":material/payments:"):
             with st.form("settle_debt_form"):
                 col1, col2 = st.columns(2)
                 from_u = col1.selectbox(
@@ -1335,7 +1420,7 @@ def render_household_finances() -> None:
                         format="%0.2f",
                     )
 
-                    if st.form_submit_button("Saldar Deuda"):
+                    if st.form_submit_button("Saldar Deuda", type="primary", icon=":material/check:", use_container_width=True):
                         timestamp = datetime.now().isoformat()
                         asientos_liq = [
                             {
@@ -1393,7 +1478,7 @@ def render_household_finances() -> None:
     total_comun = sum(_safe_float(t.get("total"), 0.0) for t in tickets)
 
     st.subheader(f"Consumo Común: {titulo}")
-    st.write(f"**Gasto Total Compartido Generado:** {format_eur(total_comun)}")
+    render_kpi_card("Gasto Total Compartido Generado", format_eur(total_comun), icon_name="users", tone="accent")
 
     if tickets:
         if mes != 0:
@@ -1413,11 +1498,24 @@ def render_household_finances() -> None:
                 {"Mes": format_month_es(anio, m), "Gasto (€)": round(data_comunes_anual[m], 2)}
                 for m in range(1, 13)
             ]
-            plot_bar_chart_es(filas_comunes, "Mes", "Gasto (€)", "#FFB3BA", etiquetas_orden)
+            plot_bar_chart_es(filas_comunes, "Mes", "Gasto (€)", "#C66B4E", etiquetas_orden)
 
         with st.expander("Ver lista de gastos comunes"):
+            rows_html: list[str] = []
             for data in tickets:
                 pagador_nombre = miembros.get(data["pagador"], "Antiguo miembro")
                 fecha_corta = format_date_es(data["created_at"])
                 cantidad = format_eur(data["total"])
-                st.write(f"*{fecha_corta}* - **{pagador_nombre}** pagó {cantidad} en *{data['desc']}*")
+                desc_txt = _safe_str(data.get("desc")).strip() or "Sin descripción"
+                rows_html.append(
+                    "".join([
+                        '<div class="fg-tx-row">',
+                        '<div class="fg-tx-main">',
+                        f'<div class="fg-tx-desc">{esc_html(desc_txt)}</div>',
+                        f'<div class="fg-tx-meta">{esc_html(fecha_corta)} · Pagó {esc_html(pagador_nombre)}</div>',
+                        '</div>',
+                        f'<div class="fg-tx-amount">{esc_html(cantidad)}</div>',
+                        '</div>',
+                    ])
+                )
+            st.markdown("".join(rows_html), unsafe_allow_html=True)

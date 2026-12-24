@@ -1,23 +1,571 @@
-import html
+import calendar
+from datetime import date, datetime
 import os
 import streamlit as st
+
 from utils.db import get_supabase
 from utils.notifications import flush_notifications, queue_notification
+from utils.ui import (
+    esc_html,
+    load_design_system,
+    render_badge,
+    render_kpi_card,
+    svg_icon,
+)
 from modules import auth
 
 _ICON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon-192.png")
-_PAGE_ICON = _ICON_PATH if os.path.isfile(_ICON_PATH) else "🏠"
-st.set_page_config(page_title="Fogar", page_icon=_PAGE_ICON, layout="centered", initial_sidebar_state="collapsed")
+_PAGE_ICON = _ICON_PATH if os.path.isfile(_ICON_PATH) else None
+st.set_page_config(
+    page_title="Fogar",
+    page_icon=_PAGE_ICON,
+    layout="wide",
+    initial_sidebar_state="auto",
+)
 
-def main():
-    if "user" not in st.session_state: st.session_state.user = None
-    if "current_page" not in st.session_state: st.session_state.current_page = "home"
-    if "household_id" not in st.session_state: st.session_state.household_id = None
-    if "household_name" not in st.session_state: st.session_state.household_name = "Espacio Personal 👤"
+_CATEGORIAS_TECNICAS = ("Cuentas por cobrar", "Cuentas por pagar", "Liquidación")
 
+_DIAS_SEMANA_ES = {
+    0: "Lunes",
+    1: "Martes",
+    2: "Miércoles",
+    3: "Jueves",
+    4: "Viernes",
+    5: "Sábado",
+    6: "Domingo",
+}
+
+_MESES_ES = {
+    1: "enero",
+    2: "febrero",
+    3: "marzo",
+    4: "abril",
+    5: "mayo",
+    6: "junio",
+    7: "julio",
+    8: "agosto",
+    9: "septiembre",
+    10: "octubre",
+    11: "noviembre",
+    12: "diciembre",
+}
+
+_NAV_ITEMS = [
+    ("home", "Inicio", ":material/dashboard:", "dashboard"),
+    ("finance", "Finanzas", ":material/account_balance_wallet:", "wallet"),
+    ("meals", "Comidas", ":material/restaurant_menu:", "meals"),
+    ("brain_dump", "Descarga Mental", ":material/lightbulb:", "lightbulb"),
+    ("cycle", "Ciclo", ":material/favorite:", "heart"),
+]
+
+_PHASE_TONE_MAP = {
+    "Fase Menstrual": "danger",
+    "Fase Folicular": "positive",
+    "Fase Ovulatoria": "warning",
+    "Fase Lútea": "accent",
+}
+
+
+def _safe_float(value, default: float = 0.0) -> float:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        num = float(value)
+        if num != num or num in (float("inf"), float("-inf")):
+            return default
+        return num
+    except (TypeError, ValueError):
+        return default
+
+
+def _format_eur(amount: float) -> str:
+    val = _safe_float(amount, 0.0)
+    if abs(val) < 0.005:
+        val = 0.0
+    formateado = f"{val:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+    return f"{formateado} €"
+
+
+def _has_household() -> bool:
+    hh_id = st.session_state.get("household_id")
+    return bool(hh_id and hh_id != "personal")
+
+
+def _clean_household_name(raw_name) -> str:
+    text = str(raw_name or "").strip()
+    if text.startswith("Hogar:"):
+        text = text[len("Hogar:"):].strip()
+    for ch in ("🏠", "👤", "🏘️"):
+        text = text.replace(ch, "")
+    return text.strip()
+
+
+def _display_household_label() -> str:
+    if not _has_household():
+        return "Sin hogar asignado"
+    cleaned = _clean_household_name(st.session_state.get("household_name"))
+    if not cleaned or cleaned.lower() in ("espacio personal", "sin hogar asignado"):
+        return "Mi Hogar"
+    return cleaned
+
+
+def _greeting_for_hour(hour: int) -> str:
+    if hour < 12:
+        return "Buenos días"
+    if hour < 20:
+        return "Buenas tardes"
+    return "Buenas noches"
+
+
+def _format_today_es(today: date) -> str:
+    dia_sem = _DIAS_SEMANA_ES.get(today.weekday(), "")
+    mes = _MESES_ES.get(today.month, "")
+    return f"{dia_sem}, {today.day} de {mes} de {today.year}"
+
+
+def _render_nav_entry(page_key: str, label: str, mat_icon: str, svg_name: str, current_page: str) -> None:
+    if current_page == page_key:
+        active_html = "".join([
+            '<div class="fg-nav-active">',
+            svg_icon(svg_name, size=18),
+            f'<span>{esc_html(label)}</span>',
+            '</div>',
+        ])
+        st.markdown(active_html, unsafe_allow_html=True)
+    else:
+        if st.button(label, icon=mat_icon, type="secondary", use_container_width=True, key=f"nav_{page_key}"):
+            st.session_state.current_page = page_key
+            st.rerun()
+
+
+def render_sidebar() -> None:
+    current_page = st.session_state.get("current_page", "home")
+    user_name = str(st.session_state.get("user_name") or "Usuario").strip() or "Usuario"
+    initial = user_name[0].upper() if user_name else "U"
+    hh_label = _display_household_label()
+    hh_icon = "home" if _has_household() else "users"
+
+    with st.sidebar:
+        brand_html = "".join([
+            '<div class="fg-sidebar-brand">',
+            f'<span class="fg-brand-mark">{svg_icon("home", size=19, color="#FFFFFF")}</span>',
+            '<span class="fg-brand-name">Fogar</span>',
+            '</div>',
+            '<div class="fg-hh-pill">',
+            svg_icon(hh_icon, size=13),
+            f'<span>{esc_html(hh_label)}</span>',
+            '</div>',
+            '<div class="fg-sidebar-section-label">Navegación</div>',
+        ])
+        st.markdown(brand_html, unsafe_allow_html=True)
+
+        for page_key, label, mat_icon, svg_name in _NAV_ITEMS:
+            _render_nav_entry(page_key, label, mat_icon, svg_name, current_page)
+
+        st.button(
+            "Tareas · Próximamente",
+            icon=":material/check_circle:",
+            type="secondary",
+            disabled=True,
+            use_container_width=True,
+            key="nav_tasks",
+            help="Módulo disponible próximamente",
+        )
+
+        _render_nav_entry("households", "Hogar y Perfil", ":material/home:", "home", current_page)
+
+        st.divider()
+
+        user_html = "".join([
+            '<div class="fg-user-chip">',
+            f'<span class="fg-user-avatar">{esc_html(initial)}</span>',
+            '<div class="fg-user-meta">',
+            f'<div class="fg-user-name">{esc_html(user_name)}</div>',
+            f'<div class="fg-user-role">{esc_html(hh_label)}</div>',
+            '</div>',
+            '</div>',
+        ])
+        st.markdown(user_html, unsafe_allow_html=True)
+
+        if st.button("Cerrar sesión", icon=":material/logout:", type="secondary", use_container_width=True, key="sidebar_logout"):
+            auth.logout()
+            queue_notification("Sesión cerrada.", level="info")
+            st.rerun()
+
+
+def _fetch_dashboard_data(supabase, user_id: str, household_id: str | None) -> dict:
+    hoy = date.today()
+    has_hh = bool(household_id and household_id != "personal")
+    dia_hoy = _DIAS_SEMANA_ES.get(hoy.weekday(), "Lunes")
+
+    data = {
+        "ingresos_mes": 0.0,
+        "gastos_mes": 0.0,
+        "balance_mes": 0.0,
+        "total_ahorrado": 0.0,
+        "num_cuentas": 0,
+        "monthly_goal": 0.0,
+        "cycle_active": False,
+        "cycle_phase": "",
+        "cycle_day": 0,
+        "cycle_avg": 28,
+        "cycle_tone": "accent",
+        "dia_hoy": dia_hoy,
+        "menu_comida": "",
+        "menu_cena": "",
+        "total_notes": 0,
+        "recent_notes": [],
+    }
+
+    # 1. Movimientos reales del mes actual
+    try:
+        _, ultimo_dia = calendar.monthrange(hoy.year, hoy.month)
+        inicio_mes = f"{hoy.year}-{hoy.month:02d}-01T00:00:00"
+        fin_mes = f"{hoy.year}-{hoy.month:02d}-{ultimo_dia:02d}T23:59:59.999999"
+        res_tx = (
+            supabase.table("transactions")
+            .select("type, amount, category")
+            .eq("user_id", user_id)
+            .gte("created_at", inicio_mes)
+            .lte("created_at", fin_mes)
+            .execute()
+        )
+        ingresos = 0.0
+        gastos = 0.0
+        for row in (res_tx.data or []):
+            if row.get("category") in _CATEGORIAS_TECNICAS:
+                continue
+            amt = _safe_float(row.get("amount"), 0.0)
+            if row.get("type") == "ingreso":
+                ingresos += amt
+            elif row.get("type") == "gasto":
+                gastos += amt
+        data["ingresos_mes"] = round(ingresos, 2)
+        data["gastos_mes"] = round(gastos, 2)
+        data["balance_mes"] = round(ingresos - gastos, 2)
+    except Exception:
+        pass
+
+    # 2. Ahorros y objetivo mensual
+    try:
+        res_sav = supabase.table("savings").select("amount").eq("user_id", user_id).execute()
+        ahorros = res_sav.data or []
+        data["num_cuentas"] = len(ahorros)
+        data["total_ahorrado"] = round(sum(_safe_float(s.get("amount"), 0.0) for s in ahorros), 2)
+    except Exception:
+        pass
+
+    try:
+        res_goal = supabase.table("users").select("monthly_savings_goal").eq("id", user_id).execute()
+        if res_goal.data:
+            data["monthly_goal"] = max(0.0, _safe_float(res_goal.data[0].get("monthly_savings_goal"), 0.0))
+    except Exception:
+        pass
+
+    # 3. Estado del ciclo (si existe un ciclo activo)
+    try:
+        res_cycle = (
+            supabase.table("cycles")
+            .select("start_date")
+            .eq("user_id", user_id)
+            .is_("end_date", "null")
+            .limit(1)
+            .execute()
+        )
+        if res_cycle.data:
+            raw_start = res_cycle.data[0].get("start_date")
+            start_dt = date.fromisoformat(str(raw_start)[:10])
+            from modules.cycle import get_current_phase, get_cycle_stats
+
+            avg_len = get_cycle_stats(supabase, user_id)
+            current_day = max(1, (hoy - start_dt).days + 1)
+            fase_nombre, _, _ = get_current_phase(current_day, avg_len)
+            data["cycle_active"] = True
+            data["cycle_phase"] = fase_nombre
+            data["cycle_day"] = current_day
+            data["cycle_avg"] = avg_len
+            data["cycle_tone"] = _PHASE_TONE_MAP.get(fase_nombre, "accent")
+    except Exception:
+        pass
+
+    # 4. Menú de hoy (del hogar si tiene hogar, si no personal)
+    try:
+        target_meals = str(household_id) if has_hh else str(user_id)
+        res_meals = (
+            supabase.table("weekly_meals")
+            .select("meal_type, dish_name")
+            .eq("household_id", target_meals)
+            .eq("day_of_week", dia_hoy)
+            .execute()
+        )
+        for m in (res_meals.data or []):
+            m_type = m.get("meal_type")
+            dish = str(m.get("dish_name") or "").strip()
+            if m_type == "Comida":
+                data["menu_comida"] = dish
+            elif m_type == "Cena":
+                data["menu_cena"] = dish
+    except Exception:
+        pass
+
+    # 5. Últimas notas de Descarga Mental
+    try:
+        query_notes = supabase.table("brain_dumps").select("id, content, is_common, users(name), created_at")
+        if has_hh:
+            res_notes = (
+                query_notes.or_(f"target_id.eq.{user_id},target_id.eq.{household_id}")
+                .order("created_at", desc=True)
+                .execute()
+            )
+        else:
+            res_notes = (
+                query_notes.eq("target_id", user_id)
+                .order("created_at", desc=True)
+                .execute()
+            )
+        all_notes = res_notes.data or []
+        data["total_notes"] = len(all_notes)
+        data["recent_notes"] = all_notes[:4]
+    except Exception:
+        pass
+
+    return data
+
+
+def show_home_dashboard(supabase) -> None:
+    user_id = str(st.session_state.user.id)
+    hh_id = st.session_state.get("household_id")
+    user_name = str(st.session_state.get("user_name") or "Usuario").strip() or "Usuario"
+    hh_label = _display_household_label()
+    ahora = datetime.now()
+    saludo = _greeting_for_hour(ahora.hour)
+    fecha_es = _format_today_es(ahora.date())
+    mes_actual_label = f"{_MESES_ES.get(ahora.month, '').capitalize()} {ahora.year}"
+
+    sub_hogar = (
+        f"Resumen vivo de {hh_label}"
+        if _has_household()
+        else "Resumen de tu espacio personal"
+    )
+
+    welcome_html = "".join([
+        '<div class="fg-welcome-header">',
+        '<div>',
+        f'<div class="fg-welcome-date">{esc_html(fecha_es)}</div>',
+        f'<h1 class="fg-welcome-title">{esc_html(saludo)}, {esc_html(user_name)}</h1>',
+        f'<p class="fg-welcome-sub">{esc_html(sub_hogar)}</p>',
+        '</div>',
+        '</div>',
+    ])
+    st.markdown(welcome_html, unsafe_allow_html=True)
+
+    # Fila compacta de 3 accesos rápidos
+    q1, q2, q3 = st.columns(3)
+    with q1:
+        if st.button("Ir a Finanzas", icon=":material/account_balance_wallet:", type="secondary", use_container_width=True, key="qa_finance"):
+            st.session_state.current_page = "finance"
+            st.rerun()
+    with q2:
+        if st.button("Ver Menú Semanal", icon=":material/restaurant_menu:", type="secondary", use_container_width=True, key="qa_meals"):
+            st.session_state.current_page = "meals"
+            st.rerun()
+    with q3:
+        if st.button("Nueva Nota", icon=":material/lightbulb:", type="secondary", use_container_width=True, key="qa_notes"):
+            st.session_state.current_page = "brain_dump"
+            st.rerun()
+
+    st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
+
+    dash = _fetch_dashboard_data(supabase, user_id, hh_id)
+
+    # Fila de 4 KPIs
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        bal = dash["balance_mes"]
+        render_kpi_card(
+            label="Balance del mes",
+            value=_format_eur(bal),
+            subtitle=f"Ingresos: {_format_eur(dash['ingresos_mes'])}",
+            icon_name="trending_up" if bal >= 0 else "trending_down",
+            tone="positive" if bal >= 0 else "danger",
+        )
+    with k2:
+        render_kpi_card(
+            label="Gastos del mes",
+            value=_format_eur(dash["gastos_mes"]),
+            subtitle=mes_actual_label,
+            icon_name="wallet",
+            tone="neutral",
+        )
+    with k3:
+        goal = dash["monthly_goal"]
+        if goal > 0:
+            pct = max(0, min(100, int(round((dash["balance_mes"] / goal) * 100))))
+            ahorro_sub = f"Objetivo mes: {pct}% de {_format_eur(goal)}"
+        else:
+            n_cta = dash["num_cuentas"]
+            ahorro_sub = f"{n_cta} cuenta activa" if n_cta == 1 else f"{n_cta} cuentas activas"
+        render_kpi_card(
+            label="Total ahorrado",
+            value=_format_eur(dash["total_ahorrado"]),
+            subtitle=ahorro_sub,
+            icon_name="piggy_bank",
+            tone="accent",
+        )
+    with k4:
+        if dash["cycle_active"]:
+            render_kpi_card(
+                label="Ciclo actual",
+                value=dash["cycle_phase"],
+                subtitle=f"Día {dash['cycle_day']} · Media {dash['cycle_avg']} días",
+                icon_name="heart",
+                tone=dash["cycle_tone"],
+            )
+        else:
+            n_notes = dash["total_notes"]
+            notes_sub = (
+                "Cabeza despejada"
+                if n_notes == 0
+                else ("1 nota pendiente" if n_notes == 1 else f"{n_notes} notas pendientes")
+            )
+            render_kpi_card(
+                label="Descarga Mental",
+                value=str(n_notes),
+                subtitle=notes_sub,
+                icon_name="lightbulb",
+                tone="neutral",
+            )
+
+    st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
+
+    # Fila principal de 2 columnas en escritorio (apilada en móvil)
+    col_meals, col_notes = st.columns(2, gap="medium")
+
+    with col_meals:
+        comida_txt = dash["menu_comida"]
+        cena_txt = dash["menu_cena"]
+        comida_html = (
+            f'<div class="fg-meal-dish">{esc_html(comida_txt)}</div>'
+            if comida_txt
+            else '<div class="fg-meal-dish fg-meal-dish-empty">Sin planificar</div>'
+        )
+        cena_html = (
+            f'<div class="fg-meal-dish">{esc_html(cena_txt)}</div>'
+            if cena_txt
+            else '<div class="fg-meal-dish fg-meal-dish-empty">Sin planificar</div>'
+        )
+        meals_scope = "Hogar" if _has_household() else "Personal"
+        meals_card_html = "".join([
+            '<div class="fg-card">',
+            '<div class="fg-card-header">',
+            f'<div class="fg-card-title">{svg_icon("meals", size=18, color="#C66B4E")}<span>Menú de hoy</span></div>',
+            render_badge(f"{dash['dia_hoy']} · {meals_scope}", "accent"),
+            '</div>',
+            '<div class="fg-meal-row">',
+            f'<div class="fg-meal-icon">{svg_icon("sun", size=17)}</div>',
+            '<div>',
+            '<div class="fg-meal-type">Comida</div>',
+            comida_html,
+            '</div>',
+            '</div>',
+            '<div class="fg-meal-row">',
+            f'<div class="fg-meal-icon">{svg_icon("moon", size=17)}</div>',
+            '<div>',
+            '<div class="fg-meal-type">Cena</div>',
+            cena_html,
+            '</div>',
+            '</div>',
+            '</div>',
+        ])
+        st.markdown(meals_card_html, unsafe_allow_html=True)
+        if st.button("Editar menú en Comidas", icon=":material/arrow_forward:", type="secondary", use_container_width=True, key="home_go_meals"):
+            st.session_state.current_page = "meals"
+            st.rerun()
+
+    with col_notes:
+        notes_rows: list[str] = []
+        if dash["recent_notes"]:
+            for note in dash["recent_notes"]:
+                is_common = bool(note.get("is_common"))
+                badge_html = render_badge("Hogar", "accent") if is_common else render_badge("Personal", "neutral")
+                author_obj = note.get("users")
+                author = (
+                    (author_obj.get("name") if isinstance(author_obj, dict) else None)
+                    or user_name
+                )
+                raw_content = str(note.get("content") or "").strip()
+                snippet = raw_content if len(raw_content) <= 130 else f"{raw_content[:127]}..."
+                notes_rows.append(
+                    "".join([
+                        '<div class="fg-note-item">',
+                        '<div class="fg-note-meta">',
+                        badge_html,
+                        f'<span class="fg-note-author">{esc_html(author)}</span>',
+                        '</div>',
+                        f'<div class="fg-note-content">{esc_html(snippet)}</div>',
+                        '</div>',
+                    ])
+                )
+        else:
+            notes_rows.append(
+                "".join([
+                    '<div class="fg-empty-state" style="margin:0;padding:1.4rem 1rem;">',
+                    f'<div class="fg-empty-icon">{svg_icon("lightbulb", size=20)}</div>',
+                    '<p class="fg-empty-title">Sin notas pendientes</p>',
+                    '<p class="fg-empty-desc">Cuando surja una idea o recado, apúntalo en Descarga Mental.</p>',
+                    '</div>',
+                ])
+            )
+
+        count_badge = render_badge(f"{dash['total_notes']} en total", "neutral")
+        notes_card_html = "".join([
+            '<div class="fg-card">',
+            '<div class="fg-card-header">',
+            f'<div class="fg-card-title">{svg_icon("lightbulb", size=18, color="#C66B4E")}<span>Últimas notas</span></div>',
+            count_badge,
+            '</div>',
+            "".join(notes_rows),
+            '</div>',
+        ])
+        st.markdown(notes_card_html, unsafe_allow_html=True)
+        if st.button("Abrir Descarga Mental", icon=":material/arrow_forward:", type="secondary", use_container_width=True, key="home_go_notes"):
+            st.session_state.current_page = "brain_dump"
+            st.rerun()
+
+
+def show_module(page: str) -> None:
+    if page == "brain_dump":
+        from modules import brain_dump
+        brain_dump.render_ui()
+    elif page == "households":
+        auth.household_ui()
+    elif page == "finance":
+        from modules import finance
+        finance.render_ui()
+    elif page == "cycle":
+        from modules import cycle
+        cycle.render_ui()
+    elif page == "meals":
+        from modules import meals
+        meals.render_ui()
+    else:
+        st.info("Módulo en construcción.")
+
+
+def main() -> None:
+    if "user" not in st.session_state:
+        st.session_state.user = None
+    if "current_page" not in st.session_state:
+        st.session_state.current_page = "home"
+    if "household_id" not in st.session_state:
+        st.session_state.household_id = None
+    if "household_name" not in st.session_state:
+        st.session_state.household_name = ""
+
+    load_design_system()
     flush_notifications()
 
-    # 1. Pantalla de Login
+    # 1. Pantalla de Login (sin barra lateral)
     if not st.session_state.user:
         auth.login_ui()
         return
@@ -37,76 +585,32 @@ def main():
 
     if st.session_state.household_id is None:
         try:
-            user_hhs = supabase.table("household_members").select("household_id, households(name)").eq("user_id", st.session_state.user.id).execute()
+            user_hhs = (
+                supabase.table("household_members")
+                .select("household_id, households(name)")
+                .eq("user_id", st.session_state.user.id)
+                .execute()
+            )
             if user_hhs.data:
-                st.session_state.household_id = user_hhs.data[0]['household_id']
+                st.session_state.household_id = user_hhs.data[0]["household_id"]
                 hh_obj = user_hhs.data[0].get("households")
                 hh_name = hh_obj.get("name") if isinstance(hh_obj, dict) else None
-                st.session_state.household_name = f"Hogar: {hh_name} 🏠" if hh_name else "Hogar: Mi Hogar 🏠"
+                st.session_state.household_name = _clean_household_name(hh_name) or "Mi Hogar"
             else:
                 st.session_state.household_id = "personal"
+                st.session_state.household_name = ""
         except Exception:
             pass
 
-    # 3. Router Principal
+    # 3. Barra lateral persistente (solo con sesión iniciada)
+    render_sidebar()
+
+    # 4. Router Principal
     if st.session_state.current_page == "home":
-        show_home_dashboard()
+        show_home_dashboard(supabase)
     else:
         show_module(st.session_state.current_page)
 
-def show_home_dashboard():
-    safe_household_name = html.escape(str(st.session_state.household_name))
-    safe_user_name = html.escape(str(st.session_state.user_name))
-
-    # Título compacto
-    st.markdown(f"<p style='text-align: center; color: #b3b3b3; margin-bottom: -15px; font-size: 0.9em;'>{safe_household_name}</p>", unsafe_allow_html=True)
-    st.markdown(f"<h2 style='text-align: center; color: #FF9999; margin-bottom: 1.5rem; margin-top: 0px;'>Hola, {safe_user_name} ✨</h2>", unsafe_allow_html=True)
-
-    # Cuadrícula 3x2 (módulos operativos primero, Tareas al final como Próximamente)
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        if st.button("💰\nFinanzas", use_container_width=True): st.session_state.current_page = "finance"; st.rerun()
-        if st.button("🩸\nCiclo", use_container_width=True): st.session_state.current_page = "cycle"; st.rerun()
-    with col2:
-        if st.button("🍽️\nComidas", use_container_width=True): st.session_state.current_page = "meals"; st.rerun()
-        if st.button("👥\nHogares", use_container_width=True): st.session_state.current_page = "households"; st.rerun()
-    with col3:
-        if st.button("📥\nDescarga", use_container_width=True): st.session_state.current_page = "brain_dump"; st.rerun()
-        st.button("✅\nTareas (Próximamente)", use_container_width=True, disabled=True, help="Módulo disponible próximamente")
-
-    st.divider()
-
-    # Salida discreta centrada
-    _, col_exit, _ = st.columns([1, 2, 1])
-    with col_exit:
-        if st.button("Cerrar Sesión", type="secondary", use_container_width=True):
-            auth.logout()
-            queue_notification("Sesión cerrada.", level="info")
-            st.rerun()
-
-def show_module(page):
-    if st.button("⬅️ Volver al menú", type="secondary"):
-        st.session_state.current_page = "home"
-        st.rerun()
-
-    st.divider()
-
-    if page == "brain_dump":
-        from modules import brain_dump
-        brain_dump.render_ui()
-    elif page == "households":
-        auth.household_ui()
-    elif page == "finance":
-        from modules import finance
-        finance.render_ui()
-    elif page == "cycle":
-        from modules import cycle
-        cycle.render_ui()
-    elif page == "meals":
-        from modules import meals
-        meals.render_ui()
-    else:
-        st.info("Módulo en construcción 🛠️")
 
 if __name__ == "__main__":
     main()
