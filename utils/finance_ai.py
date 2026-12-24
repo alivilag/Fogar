@@ -1,5 +1,6 @@
 from datetime import date, datetime
 import json
+import logging
 import math
 import re
 import unicodedata
@@ -413,7 +414,7 @@ def analyze_text_with_gemini(
 
     ref_today = today or date.today()
     dia_semana = _DIAS_SEMANA_ES.get(ref_today.weekday(), "")
-    model_name = get_secret("GEMINI_MODEL", "gemini-2.5-flash")
+    model_name = get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
     gasto_cats_str = ", ".join(gasto_categories)
     ingreso_cats_str = ", ".join(ingreso_categories)
@@ -459,8 +460,16 @@ Texto del usuario:
         )
         return items, None
     except ValueError as exc:
+        logging.exception(
+            "Error interpretando la respuesta de Gemini en Finanzas (modelo=%s)",
+            model_name,
+        )
         return None, str(exc)
     except Exception as exc:
+        logging.exception(
+            "Error llamando a Gemini en entrada rápida de Finanzas (modelo=%s)",
+            model_name,
+        )
         err_msg = str(exc).lower()
         if "429" in err_msg or "quota exceeded" in err_msg or "resource_exhausted" in err_msg:
             return (
@@ -469,4 +478,6 @@ Texto del usuario:
             )
         if "401" in err_msg or "403" in err_msg or "api_key" in err_msg or "api key" in err_msg:
             return None, "La clave de IA no es válida o no tiene permisos. Revisa GEMINI_API_KEY."
+        if "404" in err_msg or "not_found" in err_msg or "not found" in err_msg:
+            return None, "El modelo de IA configurado no está disponible. Revisa GEMINI_MODEL."
         return None, "No se pudo conectar con la IA en este momento. Inténtalo de nuevo más tarde."
