@@ -4,7 +4,7 @@ import math
 import re
 import unicodedata
 
-import google.generativeai as genai
+from google import genai
 
 from utils.db import get_secret
 
@@ -444,9 +444,11 @@ Texto del usuario:
 """.strip()
 
     try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(model_name)
-        response = model.generate_content(prompt)
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+        )
         raw = (getattr(response, "text", None) or "").strip()
         items = parse_ai_transactions_json(
             raw,
