@@ -1230,3 +1230,171 @@ button[data-testid="stBaseButton-pillsActive"] {
     color: var(--fg-text-muted);
     border: 1px solid var(--fg-border);
 }
+
+/* Fase 8 — Ciclo Pro y Selector Multi-hogar */
+.fg-sidebar-hh-select {
+    margin: 0.1rem 0.25rem 0.75rem;
+}
+
+.fg-cycle-timeline {
+    margin-top: 0.95rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid rgba(38, 35, 31, 0.08);
+}
+
+.fg-cycle-bar-wrap {
+    position: relative;
+    padding: 0.55rem 0 0.35rem;
+}
+
+.fg-cycle-bar {
+    display: flex;
+    width: 100%;
+    height: 12px;
+    border-radius: 999px;
+    overflow: hidden;
+    gap: 2px;
+    background-color: var(--fg-surface-muted);
+}
+
+.fg-cycle-seg {
+    height: 100%;
+    min-width: 6px;
+}
+
+.fg-cycle-marker {
+    position: absolute;
+    top: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    background-color: var(--fg-surface);
+    border: 3px solid var(--fg-text);
+    transform: translateX(-50%);
+    box-shadow: 0 2px 6px rgba(38, 35, 31, 0.2);
+    box-sizing: border-box;
+    pointer-events: none;
+}
+
+.fg-cycle-scale {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--fg-text-muted);
+    margin-top: 0.2rem;
+}
+
+.fg-cycle-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem 1rem;
+    margin-top: 0.65rem;
+}
+
+.fg-cycle-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    color: var(--fg-text-muted);
+    font-weight: 500;
+}
+
+.fg-cycle-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+
+.fg-cycle-disclaimer {
+    font-size: 0.77rem;
+    color: var(--fg-text-muted);
+    line-height: 1.4;
+    margin: 0.55rem 0 0;
+    font-style: italic;
+}
+
+.fg-phase-stat-card {
+    background-color: var(--fg-surface);
+    border: 1px solid var(--fg-border);
+    border-radius: var(--fg-radius-md);
+    padding: 0.9rem 1rem;
+    box-shadow: var(--fg-shadow-sm);
+    height: 100%;
+    margin-bottom: 0.5rem;
+}
+
+.fg-phase-stat-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--fg-text);
+    margin-bottom: 0.5rem;
+}
+
+.fg-phase-stat-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.84rem;
+    color: var(--fg-text-muted);
+    padding: 0.2rem 0;
+    border-bottom: 1px solid var(--fg-surface-muted);
+}
+
+.fg-phase-stat-row:last-child {
+    border-bottom: none;
+}
+
+.fg-phase-stat-val {
+    font-weight: 600;
+    color: var(--fg-text);
+}
+
+.fg-account-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--fg-surface-muted);
+    font-size: 0.9rem;
+}
+
+.fg-account-meta-row:last-child {
+    border-bottom: none;
+}
+
+.fg-account-meta-label {
+    color: var(--fg-text-muted);
+    font-weight: 500;
+}
+
+.fg-account-meta-value {
+    color: var(--fg-text);
+    font-weight: 600;
+    text-align: right;
+    word-break: break-word;
+}
+
+@media (max-width: 768px) {
+    .fg-cycle-legend {
+        gap: 0.4rem 0.75rem;
+    }
+
+    .fg-account-meta-row {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.15rem;
+    }
+
+    .fg-account-meta-value {
+        text-align: left;
+    }
+}
