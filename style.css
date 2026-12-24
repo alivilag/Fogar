@@ -1155,3 +1155,78 @@ button[data-testid="stBaseButton-pillsActive"] {
 .fg-kpi-delta-flat {
     color: var(--fg-text-muted);
 }
+
+/* Fase 6 — Tareas y Descarga Mental Pro */
+.fg-task-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin: 1rem 0 0.55rem;
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid var(--fg-border);
+    font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--fg-text);
+}
+
+.fg-task-title {
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: var(--fg-text);
+    line-height: 1.35;
+    word-break: break-word;
+}
+
+.fg-task-title-done {
+    font-size: 0.95rem;
+    font-weight: 500;
+    color: var(--fg-text-muted);
+    text-decoration: line-through;
+    line-height: 1.35;
+    word-break: break-word;
+}
+
+.fg-task-notes {
+    font-size: 0.84rem;
+    color: var(--fg-text-muted);
+    margin-top: 0.2rem;
+    line-height: 1.4;
+    word-break: break-word;
+}
+
+.fg-task-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 0.38rem;
+}
+
+.fg-note-time {
+    font-size: 0.78rem;
+    color: var(--fg-text-muted);
+    margin-left: auto;
+    white-space: nowrap;
+}
+
+.fg-note-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    margin-top: 0.45rem;
+}
+
+.fg-tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.22rem;
+    padding: 0.14rem 0.52rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 500;
+    background-color: var(--fg-surface-muted);
+    color: var(--fg-text-muted);
+    border: 1px solid var(--fg-border);
+}
