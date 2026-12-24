@@ -1,6 +1,7 @@
 from datetime import date
 import io
 import json
+import logging
 import random
 import re
 import unicodedata
@@ -510,7 +511,7 @@ def generate_shopping_list_with_gemini(
         return None, 0, "El menú está vacío. Añade al menos un plato antes de generar la lista."
 
     matched_count = sum(1 for entry in matched_dishes if entry.get("ingredients"))
-    model_name = get_secret("GEMINI_MODEL", "gemini-2.5-flash")
+    model_name = get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
     prompt = build_shopping_list_prompt(matched_dishes)
 
     try:
@@ -523,8 +524,16 @@ def generate_shopping_list_with_gemini(
         items = parse_shopping_list_json(raw_text)
         return items, matched_count, None
     except ValueError as exc:
+        logging.exception(
+            "Error interpretando la respuesta de Gemini en lista de la compra (modelo=%s)",
+            model_name,
+        )
         return None, matched_count, str(exc)
     except Exception as exc:
+        logging.exception(
+            "Error llamando a Gemini al generar la lista de la compra (modelo=%s)",
+            model_name,
+        )
         err_msg = str(exc).lower()
         if "429" in err_msg or "quota" in err_msg or "resource_exhausted" in err_msg:
             return (
@@ -537,6 +546,12 @@ def generate_shopping_list_with_gemini(
                 None,
                 matched_count,
                 "La clave de IA no es válida o no tiene permisos. Revisa GEMINI_API_KEY.",
+            )
+        if "404" in err_msg or "not_found" in err_msg or "not found" in err_msg:
+            return (
+                None,
+                matched_count,
+                "El modelo de IA configurado no está disponible. Revisa GEMINI_MODEL.",
             )
         return (
             None,
