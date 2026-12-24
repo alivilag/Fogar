@@ -53,6 +53,7 @@ _MESES_ES = {
 _NAV_ITEMS = [
     ("home", "Inicio", ":material/dashboard:", "dashboard"),
     ("finance", "Finanzas", ":material/account_balance_wallet:", "wallet"),
+    ("tasks", "Tareas", ":material/check_circle:", "check_circle"),
     ("meals", "Comidas", ":material/restaurant_menu:", "meals"),
     ("brain_dump", "Descarga Mental", ":material/lightbulb:", "lightbulb"),
     ("cycle", "Ciclo", ":material/favorite:", "heart"),
@@ -162,16 +163,6 @@ def render_sidebar() -> None:
         for page_key, label, mat_icon, svg_name in _NAV_ITEMS:
             _render_nav_entry(page_key, label, mat_icon, svg_name, current_page)
 
-        st.button(
-            "Tareas · Próximamente",
-            icon=":material/check_circle:",
-            type="secondary",
-            disabled=True,
-            use_container_width=True,
-            key="nav_tasks",
-            help="Módulo disponible próximamente",
-        )
-
         _render_nav_entry("households", "Hogar y Perfil", ":material/home:", "home", current_page)
 
         st.divider()
@@ -215,6 +206,9 @@ def _fetch_dashboard_data(supabase, user_id: str, household_id: str | None) -> d
         "menu_cena": "",
         "total_notes": 0,
         "recent_notes": [],
+        "today_tasks": [],
+        "today_tasks_total": 0,
+        "overdue_tasks_count": 0,
     }
 
     # 1. Movimientos reales del mes actual
@@ -329,6 +323,34 @@ def _fetch_dashboard_data(supabase, user_id: str, household_id: str | None) -> d
     except Exception:
         pass
 
+    # 6. Tareas pendientes de hoy o vencidas
+    try:
+        from modules.tasks import ordenar_tareas_pendientes, parse_date_safe
+
+        q_tasks = (
+            supabase.table("tasks")
+            .select("*")
+            .eq("is_completed", False)
+            .lte("due_date", hoy.isoformat())
+        )
+        if has_hh:
+            res_tasks = q_tasks.or_(
+                f"user_id.eq.{user_id},and(is_common.eq.true,household_id.eq.{household_id})"
+            ).execute()
+        else:
+            res_tasks = q_tasks.eq("user_id", user_id).execute()
+
+        due_tasks = ordenar_tareas_pendientes(res_tasks.data or [])
+        overdue_count = sum(
+            1 for t in due_tasks
+            if (parse_date_safe(t.get("due_date")) or hoy) < hoy
+        )
+        data["today_tasks_total"] = len(due_tasks)
+        data["overdue_tasks_count"] = overdue_count
+        data["today_tasks"] = due_tasks[:5]
+    except Exception:
+        pass
+
     return data
 
 
@@ -367,15 +389,15 @@ def show_home_dashboard(supabase) -> None:
             st.session_state["_open_new_tx_dialog"] = True
             st.rerun()
     with q1:
-        if st.button("Ir a Finanzas", icon=":material/account_balance_wallet:", type="secondary", use_container_width=True, key="qa_finance"):
-            st.session_state.current_page = "finance"
+        if st.button("Tareas", icon=":material/check_circle:", type="secondary", use_container_width=True, key="qa_tasks"):
+            st.session_state.current_page = "tasks"
             st.rerun()
     with q2:
-        if st.button("Ver Menú Semanal", icon=":material/restaurant_menu:", type="secondary", use_container_width=True, key="qa_meals"):
+        if st.button("Menú Semanal", icon=":material/restaurant_menu:", type="secondary", use_container_width=True, key="qa_meals"):
             st.session_state.current_page = "meals"
             st.rerun()
     with q3:
-        if st.button("Nueva Nota", icon=":material/lightbulb:", type="secondary", use_container_width=True, key="qa_notes"):
+        if st.button("Descarga Mental", icon=":material/lightbulb:", type="secondary", use_container_width=True, key="qa_notes"):
             st.session_state.current_page = "brain_dump"
             st.rerun()
 
@@ -439,6 +461,116 @@ def show_home_dashboard(supabase) -> None:
                 subtitle=notes_sub,
                 icon_name="lightbulb",
                 tone="neutral",
+            )
+
+    st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
+
+    # Bloque "Tareas para hoy" (pendientes de hoy o vencidas, hasta 5)
+    hoy_ref = ahora.date()
+    today_tasks = dash["today_tasks"]
+    total_today = dash["today_tasks_total"]
+    overdue_count = dash["overdue_tasks_count"]
+
+    with st.container(border=True):
+        th_title, th_cta = st.columns([3.8, 1.4], vertical_alignment="center")
+        with th_title:
+            if overdue_count > 0:
+                badge_tasks = render_badge(
+                    f"{overdue_count} vencida" if overdue_count == 1 else f"{overdue_count} vencidas",
+                    "danger",
+                )
+            elif total_today > 0:
+                badge_tasks = render_badge(f"{total_today} para hoy", "accent")
+            else:
+                badge_tasks = render_badge("Al día", "positive")
+            st.markdown(
+                "".join([
+                    '<div class="fg-card-header" style="margin-bottom:0.2rem;">',
+                    f'<div class="fg-card-title">{svg_icon("check_circle", size=18, color="#C66B4E")}<span>Tareas para hoy</span></div>',
+                    badge_tasks,
+                    '</div>',
+                ]),
+                unsafe_allow_html=True,
+            )
+        with th_cta:
+            if st.button(
+                "Ver todas las tareas",
+                icon=":material/arrow_forward:",
+                type="secondary",
+                use_container_width=True,
+                key="home_go_tasks",
+            ):
+                st.session_state.current_page = "tasks"
+                st.rerun()
+
+        if today_tasks:
+            from modules.tasks import (
+                PRIORIDAD_LABELS,
+                PRIORIDAD_TONES,
+                RECURRENCIAS_ACTIVAS,
+                completar_tarea,
+                formatear_fecha_tarea_es,
+            )
+
+            for task in today_tasks:
+                t_id = str(task.get("id"))
+                t_title = str(task.get("title") or "").strip() or "Sin título"
+                t_prio = str(task.get("priority") or "media").lower()
+                due_lbl, due_tone = formatear_fecha_tarea_es(task.get("due_date"), today=hoy_ref)
+                t_badges = [
+                    render_badge(PRIORIDAD_LABELS.get(t_prio, "Media"), PRIORIDAD_TONES.get(t_prio, "warning")),
+                    render_badge(due_lbl, due_tone, icon_name="calendar"),
+                    render_badge("Hogar", "accent", icon_name="home") if task.get("is_common") else render_badge("Personal", "neutral"),
+                ]
+                if str(task.get("recurrence") or "ninguna").lower() in RECURRENCIAS_ACTIVAS:
+                    t_badges.append(render_badge("Recurrente", "accent", icon_name="repeat"))
+
+                row_chk, row_body = st.columns([0.45, 5.2], vertical_alignment="center")
+                with row_chk:
+                    if st.button(
+                        "",
+                        icon=":material/radio_button_unchecked:",
+                        type="secondary",
+                        key=f"home_task_done_{t_id}",
+                        help="Completar tarea",
+                        use_container_width=True,
+                    ):
+                        ok, next_due = completar_tarea(supabase, task, today=hoy_ref)
+                        if ok:
+                            if next_due is not None:
+                                queue_notification(
+                                    f"Tarea completada. Próxima repetición programada para el {next_due.strftime('%d/%m/%Y')}.",
+                                    level="success",
+                                )
+                            else:
+                                queue_notification("Tarea completada.", level="success")
+                            st.rerun()
+                        else:
+                            st.error("No se pudo completar la tarea. Inténtalo de nuevo.")
+                with row_body:
+                    st.markdown(
+                        "".join([
+                            f'<div class="fg-task-title">{esc_html(t_title)}</div>',
+                            f'<div class="fg-task-badges">{"".join(t_badges)}</div>',
+                        ]),
+                        unsafe_allow_html=True,
+                    )
+            if total_today > len(today_tasks):
+                restantes = total_today - len(today_tasks)
+                st.caption(
+                    f"Y {restantes} tarea más para hoy o vencida."
+                    if restantes == 1
+                    else f"Y {restantes} tareas más para hoy o vencidas."
+                )
+        else:
+            st.markdown(
+                "".join([
+                    '<div class="fg-empty-state" style="margin:0.35rem 0 0;padding:1.1rem 1rem;">',
+                    '<p class="fg-empty-title">Sin tareas urgentes para hoy</p>',
+                    '<p class="fg-empty-desc">Disfruta del día o añade un pendiente desde Tareas.</p>',
+                    '</div>',
+                ]),
+                unsafe_allow_html=True,
             )
 
     st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
@@ -547,6 +679,9 @@ def show_module(page: str) -> None:
     elif page == "finance":
         from modules import finance
         finance.render_ui()
+    elif page == "tasks":
+        from modules import tasks
+        tasks.render_ui()
     elif page == "cycle":
         from modules import cycle
         cycle.render_ui()
