@@ -1,5 +1,6 @@
 import streamlit as st
 from utils.db import get_supabase, get_secret
+from utils.notifications import queue_notification
 import google.generativeai as genai
 import docx
 import io
@@ -34,8 +35,12 @@ def render_ui():
         st.caption("👤 Menú Personal (Únete a un hogar para compartir)")
     
     # 2. Cargar datos existentes según la selección
-    res = supabase.table("weekly_meals").select("*").eq("household_id", target_id).execute()
-    menu_db = {f"{m['day_of_week']}_{m['meal_type']}": m['dish_name'] for m in res.data}
+    try:
+        res = supabase.table("weekly_meals").select("*").eq("household_id", target_id).execute()
+        menu_db = {f"{m['day_of_week']}_{m['meal_type']}": m['dish_name'] for m in (res.data or [])}
+    except Exception:
+        st.error("No se pudo cargar el menú semanal. Inténtalo de nuevo más tarde.")
+        return
     
     # 3. Interfaz del Menú
     with st.form(f"menu_form_{scope_key}"):
@@ -67,9 +72,12 @@ def render_ui():
                         "meal_type": tipo,
                         "dish_name": nuevos_platos[f"{dia}_{tipo}"]
                     })
-            supabase.table("weekly_meals").upsert(data_to_upsert, on_conflict="household_id, day_of_week, meal_type").execute()
-            st.success("Menú actualizado")
-            st.rerun()
+            try:
+                supabase.table("weekly_meals").upsert(data_to_upsert, on_conflict="household_id, day_of_week, meal_type").execute()
+                queue_notification("Menú actualizado.", level="success")
+                st.rerun()
+            except Exception:
+                st.error("No se pudo guardar el menú. Revisa tu conexión e inténtalo de nuevo.")
 
     st.divider()
 
@@ -105,7 +113,10 @@ def render_ui():
                 """
                 
                 response = model.generate_content(prompt)
-                lista_final = response.text
+                lista_final = (getattr(response, "text", None) or "").strip()
+                if not lista_final:
+                    st.warning("La IA no devolvió ningún ingrediente. Revisa los platos e inténtalo de nuevo.")
+                    return
                 
                 word_file = generate_word_document(lista_final)
                 st.session_state[list_text_key] = lista_final
@@ -114,10 +125,13 @@ def render_ui():
                 st.success("¡Lista generada!")
                     
             except Exception as e:
-                if "429" in str(e) or "Quota exceeded" in str(e):
+                err_msg = str(e).lower()
+                if "429" in err_msg or "quota exceeded" in err_msg or "resource_exhausted" in err_msg:
                     st.warning("⏳ Límite de consultas gratuitas alcanzado. Espera un minuto y vuelve a darle al botón.")
+                elif "401" in err_msg or "403" in err_msg or "api_key" in err_msg or "api key" in err_msg:
+                    st.error("La clave de IA no es válida o no tiene permisos. Revisa GEMINI_API_KEY.")
                 else:
-                    st.error(f"Error al conectar con la IA: {e}")
+                    st.error("No se pudo conectar con la IA en este momento. Inténtalo de nuevo más tarde.")
 
     if st.session_state.get(list_text_key) and st.session_state.get(list_docx_key):
         st.download_button(
