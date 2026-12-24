@@ -145,6 +145,7 @@ def render_sidebar() -> None:
     initial = user_name[0].upper() if user_name else "U"
     hh_label = _display_household_label()
     hh_icon = "home" if _has_household() else "users"
+    user_households = st.session_state.get("user_households") or []
 
     with st.sidebar:
         brand_html = "".join([
@@ -152,13 +153,45 @@ def render_sidebar() -> None:
             f'<span class="fg-brand-mark">{svg_icon("home", size=19, color="#FFFFFF")}</span>',
             '<span class="fg-brand-name">Fogar</span>',
             '</div>',
-            '<div class="fg-hh-pill">',
-            svg_icon(hh_icon, size=13),
-            f'<span>{esc_html(hh_label)}</span>',
-            '</div>',
-            '<div class="fg-sidebar-section-label">Navegación</div>',
         ])
         st.markdown(brand_html, unsafe_allow_html=True)
+
+        if len(user_households) >= 2:
+            hh_map = {h["id"]: h["name"] for h in user_households if h.get("id")}
+            hh_ids = list(hh_map.keys())
+            active_id = str(st.session_state.get("active_household_id") or st.session_state.get("household_id") or "")
+            if active_id not in hh_ids:
+                active_id = hh_ids[0]
+            if st.session_state.get("sidebar_hh_select") not in hh_ids:
+                st.session_state["sidebar_hh_select"] = active_id
+
+            st.markdown('<div class="fg-sidebar-hh-select">', unsafe_allow_html=True)
+            selected_hh_id = st.selectbox(
+                "Hogar activo",
+                hh_ids,
+                format_func=lambda hid: hh_map.get(hid, hid),
+                label_visibility="collapsed",
+                key="sidebar_hh_select",
+            )
+            st.markdown('</div>', unsafe_allow_html=True)
+
+            if selected_hh_id and selected_hh_id != active_id:
+                selected_name = hh_map.get(selected_hh_id, "Mi Hogar")
+                auth.set_active_household(selected_hh_id, selected_name, clear_caches=True)
+                queue_notification(f"Hogar activo cambiado a '{selected_name}'.", level="info")
+                st.rerun()
+        else:
+            st.markdown(
+                "".join([
+                    '<div class="fg-hh-pill">',
+                    svg_icon(hh_icon, size=13),
+                    f'<span>{esc_html(hh_label)}</span>',
+                    '</div>',
+                ]),
+                unsafe_allow_html=True,
+            )
+
+        st.markdown('<div class="fg-sidebar-section-label">Navegación</div>', unsafe_allow_html=True)
 
         for page_key, label, mat_icon, svg_name in _NAV_ITEMS:
             _render_nav_entry(page_key, label, mat_icon, svg_name, current_page)
@@ -701,44 +734,54 @@ def main() -> None:
         st.session_state.household_id = None
     if "household_name" not in st.session_state:
         st.session_state.household_name = ""
+    if "active_household_id" not in st.session_state:
+        st.session_state["active_household_id"] = None
 
     load_design_system()
     flush_notifications()
+
+    # 0. Retorno desde enlace de recuperación de contraseña de Supabase
+    if auth.detect_recovery_params(st.query_params):
+        supabase_rec = get_supabase()
+        if supabase_rec is not None:
+            auth.process_recovery_callback(supabase_rec)
+            st.rerun()
+
+    if st.session_state.get("_password_recovery_mode"):
+        auth.render_password_recovery_ui()
+        return
 
     # 1. Pantalla de Login (sin barra lateral)
     if not st.session_state.user:
         auth.login_ui()
         return
 
-    # 2. Cargar datos de usuario y hogar silenciosamente
+    # 2. Cargar datos de usuario y hogares silenciosamente
     supabase = get_supabase()
     if supabase is None:
         return
 
+    user_id = str(st.session_state.user.id)
+
     if "user_name" not in st.session_state:
         try:
-            user_res = supabase.table("users").select("name").eq("id", st.session_state.user.id).execute()
+            user_res = supabase.table("users").select("name").eq("id", user_id).execute()
             raw_name = (user_res.data[0].get("name") or "").strip() if user_res.data else ""
             st.session_state.user_name = raw_name or "Usuario"
         except Exception:
             st.session_state.user_name = "Usuario"
 
-    if st.session_state.household_id is None:
+    if "user_households" not in st.session_state or st.session_state.household_id is None:
         try:
-            user_hhs = (
-                supabase.table("household_members")
-                .select("household_id, households(name)")
-                .eq("user_id", st.session_state.user.id)
-                .execute()
+            households = auth.fetch_user_households(supabase, user_id)
+            active_hh = auth.resolve_active_household(
+                households,
+                st.session_state.get("active_household_id") or st.session_state.get("household_id"),
             )
-            if user_hhs.data:
-                st.session_state.household_id = user_hhs.data[0]["household_id"]
-                hh_obj = user_hhs.data[0].get("households")
-                hh_name = hh_obj.get("name") if isinstance(hh_obj, dict) else None
-                st.session_state.household_name = _clean_household_name(hh_name) or "Mi Hogar"
+            if active_hh is not None:
+                auth.set_active_household(active_hh["id"], active_hh["name"], clear_caches=False)
             else:
-                st.session_state.household_id = "personal"
-                st.session_state.household_name = ""
+                auth.set_active_household(None, "", clear_caches=False)
         except Exception:
             pass
 
