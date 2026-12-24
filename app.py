@@ -359,8 +359,13 @@ def show_home_dashboard(supabase) -> None:
     ])
     st.markdown(welcome_html, unsafe_allow_html=True)
 
-    # Fila compacta de 3 accesos rápidos
-    q1, q2, q3 = st.columns(3)
+    # Fila compacta de 4 accesos rápidos
+    q0, q1, q2, q3 = st.columns(4)
+    with q0:
+        if st.button("Nuevo movimiento", icon=":material/add:", type="primary", use_container_width=True, key="qa_new_tx"):
+            st.session_state.current_page = "finance"
+            st.session_state["_open_new_tx_dialog"] = True
+            st.rerun()
     with q1:
         if st.button("Ir a Finanzas", icon=":material/account_balance_wallet:", type="secondary", use_container_width=True, key="qa_finance"):
             st.session_state.current_page = "finance"
