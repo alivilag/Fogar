@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from utils.db import supabase
+from utils.notifications import queue_notification
 
 
 CATEGORIAS_TECNICAS = ("Cuentas por cobrar", "Cuentas por pagar", "Liquidación")
@@ -693,7 +694,7 @@ def plot_bar_chart_es(rows: list[dict], x_col: str, y_col: str, color: str, orde
     st.altair_chart(chart, use_container_width=True)
 
 
-def actualizar_ahorros(user_id, diff, account_id=None) -> None:
+def actualizar_ahorros(user_id, diff, account_id=None, defer_notifications: bool = False) -> None:
     delta = _safe_float(diff, 0.0)
     try:
         if account_id:
@@ -704,7 +705,11 @@ def actualizar_ahorros(user_id, diff, account_id=None) -> None:
                 if user_id == st.session_state.user.id:
                     _invalidate_cache("savings")
                 nombre_cta = _safe_str(res.data[0].get("account_name")).strip() or "Cuenta"
-                st.info(f"Cuenta '{nombre_cta}' actualizada: {format_eur(new_amount)}")
+                msg = f"Cuenta '{nombre_cta}' actualizada: {format_eur(new_amount)}"
+                if defer_notifications:
+                    queue_notification(msg, level="info")
+                else:
+                    st.info(msg)
         else:
             res_savings = supabase.table("savings").select("id, amount").eq("user_id", user_id).execute()
             ahorros = res_savings.data or []
@@ -713,11 +718,29 @@ def actualizar_ahorros(user_id, diff, account_id=None) -> None:
                 supabase.table("savings").update({"amount": new_amount}).eq("id", ahorros[0]["id"]).execute()
                 if user_id == st.session_state.user.id:
                     _invalidate_cache("savings")
-                    st.info(f"Ahorros actualizados automáticamente: {format_eur(new_amount)}")
+                    msg = f"Ahorros actualizados automáticamente: {format_eur(new_amount)}"
+                    if defer_notifications:
+                        queue_notification(msg, level="info")
+                    else:
+                        st.info(msg)
             elif len(ahorros) > 1 and user_id == st.session_state.user.id:
-                st.warning("⚠️ Tienes varias cuentas. Ajusta el saldo manualmente para los movimientos de terceros.")
+                if defer_notifications:
+                    queue_notification(
+                        "⚠️ Tienes varias cuentas de ahorro. Ajusta manualmente el saldo correspondiente a esta liquidación.",
+                        level="warning",
+                        prominent=True,
+                    )
+                else:
+                    st.warning("⚠️ Tienes varias cuentas. Ajusta el saldo manualmente para los movimientos de terceros.")
     except Exception:
-        st.warning("El movimiento se guardó, pero no se pudo actualizar el saldo de ahorros automáticamente.")
+        if defer_notifications:
+            queue_notification(
+                "La liquidación se guardó, pero no se pudo actualizar el saldo de ahorros automáticamente. Revísalo en Ahorros.",
+                level="warning",
+                prominent=True,
+            )
+        else:
+            st.warning("El movimiento se guardó, pero no se pudo actualizar el saldo de ahorros automáticamente.")
 
 
 # ---------------------------------------------------------------------------
@@ -1036,15 +1059,30 @@ def render_savings() -> None:
     for a in ahorros:
         col_name, col_amt, col_del = st.columns([3, 2, 1])
         nombre = _safe_str(a.get("account_name")).strip() or "Cuenta"
+        confirm_key = f"confirm_del_sav_{a['id']}"
         col_name.write(f"**{nombre}**")
         col_amt.write(format_eur(a.get("amount")))
         if col_del.button("🗑️", key=f"del_sav_{a['id']}"):
-            try:
-                supabase.table("savings").delete().eq("id", a["id"]).execute()
-                _invalidate_cache("savings")
-                st.rerun()
-            except Exception:
-                st.error("No se pudo eliminar la cuenta de ahorro. Inténtalo de nuevo.")
+            st.session_state[confirm_key] = True
+            st.rerun()
+
+        if st.session_state.get(confirm_key, False):
+            st.warning(f"¿Seguro que quieres borrar la cuenta **{nombre}**?")
+            col_yes, col_no = st.columns(2)
+            with col_yes:
+                if st.button("Confirmar", key=f"confirm_del_sav_yes_{a['id']}", type="primary", use_container_width=True):
+                    try:
+                        supabase.table("savings").delete().eq("id", a["id"]).execute()
+                        _invalidate_cache("savings")
+                        st.session_state.pop(confirm_key, None)
+                        queue_notification(f"Cuenta '{nombre}' eliminada.", level="success")
+                        st.rerun()
+                    except Exception:
+                        st.error("No se pudo eliminar la cuenta de ahorro. Inténtalo de nuevo.")
+            with col_no:
+                if st.button("Cancelar", key=f"confirm_del_sav_no_{a['id']}", use_container_width=True):
+                    st.session_state.pop(confirm_key, None)
+                    st.rerun()
 
     with st.expander("Añadir / Actualizar cuenta de ahorro"):
         with st.form("savings_form", clear_on_submit=True):
@@ -1075,6 +1113,10 @@ def render_savings() -> None:
                                 "amount": round(_safe_float(acc_amount, 0.0), 2),
                             }).execute()
                         _invalidate_cache("savings")
+                        queue_notification(
+                            "Cuenta de ahorro actualizada." if existente else "Cuenta de ahorro añadida.",
+                            level="success",
+                        )
                         st.rerun()
                     except Exception:
                         st.error("No se pudo guardar la cuenta de ahorro. Inténtalo de nuevo.")
@@ -1116,7 +1158,7 @@ def render_savings() -> None:
                         {"monthly_savings_goal": round(_safe_float(new_goal, 0.0), 2)}
                     ).eq("id", my_id).execute()
                     _invalidate_cache("goal")
-                    st.success("Objetivo actualizado.")
+                    queue_notification("Objetivo de ahorro actualizado.", level="success")
                     st.rerun()
                 except Exception:
                     st.error("No se pudo actualizar el objetivo de ahorro. Inténtalo de nuevo.")
@@ -1234,7 +1276,7 @@ def render_household_finances() -> None:
                         {"split_mode": nuevo_modo, "split_percentages": nuevos_pcts}
                     ).eq("id", hh_id).execute()
                     _invalidate_cache("household")
-                    st.success("Configuración actualizada.")
+                    queue_notification("Configuración de reparto actualizada.", level="success")
                     st.rerun()
                 except Exception:
                     st.error("No se pudo guardar la configuración del hogar. Inténtalo de nuevo.")
@@ -1319,10 +1361,10 @@ def render_household_finances() -> None:
                         ]
                         try:
                             supabase.table("transactions").insert(asientos_liq).execute()
-                            actualizar_ahorros(from_u, -settle_amount)
-                            actualizar_ahorros(to_u, settle_amount)
+                            actualizar_ahorros(from_u, -settle_amount, defer_notifications=True)
+                            actualizar_ahorros(to_u, settle_amount, defer_notifications=True)
                             _invalidate_cache("savings")
-                            st.success("Deuda saldada correctamente.")
+                            queue_notification("Deuda saldada correctamente.", level="success")
                             st.rerun()
                         except Exception:
                             st.error("No se pudo registrar la liquidación. Inténtalo de nuevo.")
